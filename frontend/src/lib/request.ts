@@ -58,8 +58,11 @@ async function doRefresh(): Promise<string | null> {
   }
 }
 
-/** 单飞入口 */
-function refreshOnce(): Promise<string | null> {
+/**
+ * 单飞入口：401 重放与启动时会话恢复共用同一条通道，
+ * 保证全局同一时刻只有一个 /auth/refresh 在飞（refresh_token 一次性轮换，并发必互相挤掉）。
+ */
+export function refreshOnce(): Promise<string | null> {
   refreshing ??= doRefresh().finally(() => {
     refreshing = null;
   });

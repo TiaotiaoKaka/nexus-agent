@@ -172,11 +172,15 @@ func (s *ChatService) buildRunInput(ctx context.Context, session *model.Session,
 	}
 	msgs := historyToLLM(history)
 
-	// 4.3 长期记忆召回（降级友好）
+	// 4.3 长期记忆召回（降级友好：失败不阻塞对话，但必须留痕，
+	// 否则"没有相关记忆"与"召回出错"无法区分）
 	var memoryBlock string
 	if ag.MemoryLongEnabled && s.memory != nil {
 		agentID := ag.ID
-		if mems, e := s.memory.Recall(ctx, session.UserID, &agentID, question); e == nil && len(mems) > 0 {
+		mems, e := s.memory.Recall(ctx, session.UserID, &agentID, question)
+		if e != nil {
+			observability.LogWarn("long-term memory recall failed", "err", e.Error())
+		} else if len(mems) > 0 {
 			var b strings.Builder
 			b.WriteString("【关于用户的长期记忆】\n")
 			for _, m := range mems {

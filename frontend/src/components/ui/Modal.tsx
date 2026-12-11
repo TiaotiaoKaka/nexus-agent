@@ -18,6 +18,12 @@ interface ModalProps {
 export function Modal({ open, title, onClose, children, footer, width = 'max-w-lg' }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  // onClose 用 ref 持有最新值：调用方多传内联箭头函数（每次渲染新引用），
+  // 若放进依赖数组，任意一次重渲染都会 revert 并重播入场动画（表现为整页闪动）。
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -30,13 +36,13 @@ export function Modal({ open, title, onClose, children, footer, width = 'max-w-l
         { opacity: 1, y: 0, scale: 1, duration: 0.3, ease: 'power3.out' },
       );
     });
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCloseRef.current();
     window.addEventListener('keydown', onKey);
     return () => {
       ctx.revert();
       window.removeEventListener('keydown', onKey);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

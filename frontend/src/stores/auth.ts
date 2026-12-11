@@ -7,7 +7,7 @@
  * - 请求层通过 bindAuthHooks 与本 store 解耦，避免循环依赖。
  */
 import { create } from 'zustand';
-import { bindAuthHooks, http } from '@/lib/request';
+import { bindAuthHooks, http, refreshOnce } from '@/lib/request';
 import type { LoginReq, RegisterReq, TokenPair, User } from '@/types/auth';
 
 interface AuthState {
@@ -28,28 +28,47 @@ interface AuthState {
 
 const REFRESH_KEY = 'nx.refresh';
 
+/**
+ * 模块级单飞：React 18 StrictMode 下 effect 会挂载两次，bootstrap 被并发调用两次。
+ * 后端 refresh_token 是一次性轮换（Redis 白名单 SREM 旧 token），两个并发 refresh
+ * 必然一个成功一个 401，失败方再清掉 localStorage 就会把刚换到的新 token 一起删掉。
+ * 并发调用共享同一次恢复即可根治。
+ */
+let bootstrapPromise: Promise<void> | null = null;
+
+/** 用 localStorage 里的 refresh_token 恢复会话（access token 由请求层单飞通道换新）。 */
+async function restoreSession(set: (patch: Partial<AuthState>) => void): Promise<void> {
+  const refreshToken = localStorage.getItem(REFRESH_KEY);
+  if (refreshToken) {
+    // 复用请求层 refreshOnce：全局同一时刻只有一个 refresh 在飞；
+    // 不走 http.post（retry401 默认 true，刷新接口自身 401 会级联触发 expire() 误删新 token）。
+    const accessToken = await refreshOnce();
+    if (accessToken) {
+      try {
+        const user = await http.get<User>('/me'); // token 已由请求层写入内存态
+        set({ user });
+      } catch {
+        // 401 已由请求层刷新/过期逻辑收尾；这里只保证内存态一致，refresh_token 保留待下次恢复
+        set({ accessToken: undefined, user: undefined });
+      }
+    } else if (localStorage.getItem(REFRESH_KEY) === refreshToken) {
+      // 刷新失败由 bootstrap 自行收尾；仅当 token 未被别处（如其他 Tab）轮换时才清理，
+      // 避免误删别人刚写入的新 token。
+      localStorage.removeItem(REFRESH_KEY);
+    }
+  }
+  set({ bootstrapped: true });
+}
+
 export const useAuth = create<AuthState>((set) => ({
   accessToken: undefined,
   user: undefined,
   bootstrapped: false,
 
-  /** 应用启动时调用：用 localStorage 里的 refresh_token 恢复会话 */
-  bootstrap: async () => {
-    const refreshToken = localStorage.getItem(REFRESH_KEY);
-    if (refreshToken) {
-      try {
-        const pair = await http.post<TokenPair>('/auth/refresh', {
-          refresh_token: refreshToken,
-        });
-        localStorage.setItem(REFRESH_KEY, pair.refresh_token);
-        set({ accessToken: pair.access_token }); // 先注入 token，后续 /me 自动带凭证
-        const user = await http.get<User>('/me');
-        set({ user });
-      } catch {
-        localStorage.removeItem(REFRESH_KEY);
-      }
-    }
-    set({ bootstrapped: true });
+  /** 应用启动时调用：用 localStorage 里的 refresh_token 恢复会话（并发调用共享同一次） */
+  bootstrap: () => {
+    bootstrapPromise ??= restoreSession(set);
+    return bootstrapPromise;
   },
 
   login: async (req) => {
