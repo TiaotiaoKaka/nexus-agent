@@ -99,7 +99,6 @@ npm run dev                # http://localhost:5173，/api 已代理到 localhost
 ```
 agent-golang/
 ├── README.md                  # 本文件
-├── docs/                      # 教学文档（PRD/TD/教学规划/讲义 PDF/学习资料）
 ├── backend/                   # Go 后端
 │   ├── cmd/
 │   │   ├── server/            # API 服务入口（依赖装配总装车间）
